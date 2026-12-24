@@ -59,24 +59,27 @@ class GuardWorker(threading.Thread):
         self.clock = clock
         self._halt = threading.Event()
         self._buf = np.zeros(0, dtype=np.float32)
+        self._end: int | None = None    # ring index one past the last sample in _buf
 
     def stop(self) -> None:
         self._halt.set()
 
     def run(self) -> None:
         while not self._halt.is_set():
-            _, data = self.cursor.read(timeout=0.5)
+            start, data = self.cursor.read(timeout=0.5)
             if not self.enabled():
                 self._buf = self._buf[:0]
                 continue
             if len(data):
-                self.process(data)
+                self.process(data, end=start + len(data))
 
-    def process(self, data: np.ndarray) -> None:
+    def process(self, data: np.ndarray, end: int | None = None) -> None:
         self._buf = np.concatenate([self._buf, data])
+        self._end = end
         while len(self._buf) >= WINDOW:
             scores = self.model.scores(self._buf[:WINDOW])
+            index = None if self._end is None else self._end - len(self._buf) + WINDOW
             for category, score in self.logic.update(scores, self.clock()):
                 log.warning("guard: %s (score %.2f)", category, score)
-                self.bus.publish(SoundEvent(category, round(score, 3), datetime.now(timezone.utc)))
+                self.bus.publish(SoundEvent(category, round(score, 3), datetime.now(timezone.utc), index=index))
             self._buf = self._buf[self.hop :]

@@ -62,6 +62,11 @@ class Guard:
     model: str = "/models/yamnet.tflite"
     hop_seconds: float = 0.24375    # a quarter of YAMNet's window: a short sound cannot fall between windows
     categories: dict[str, GuardCategory] = field(default_factory=default_categories)
+    # A clip of the audio around each event, kept as Ogg Opus even while recording
+    # is OFF. before + after must fit in audio.ring_seconds with 2 s to spare.
+    clips: bool = True
+    clip_before: float = 10.0
+    clip_after: float = 10.0
 
 
 @dataclass
@@ -125,6 +130,7 @@ class Stt:
 class Storage:
     data_dir: str = "/data"
     audio_dir: str = ""             # default: <data_dir>/audio
+    clips_dir: str = ""             # default: <data_dir>/clips (Guard clips; kept until deleted)
     store_audio: bool = False
     restore_recording: bool = True  # false: always start with recording OFF
     transcript_retention_days: int = 0   # 0 = keep
@@ -224,6 +230,10 @@ class Config:
     @property
     def audio_dir(self) -> str:
         return self.storage.audio_dir or os.path.join(self.storage.data_dir, "audio")
+
+    @property
+    def clips_dir(self) -> str:
+        return self.storage.clips_dir or os.path.join(self.storage.data_dir, "clips")
 
     @property
     def journal_dir(self) -> str:

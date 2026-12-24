@@ -132,7 +132,7 @@ class MqttLink:
 
     def _on_sound(self, e: SoundEvent) -> None:
         self._pub(f"{self.base}/sound/event",
-                  json.dumps({"event_type": e.category, "score": e.score, "at": iso(e.at)}), retain=False)
+                  json.dumps({"event_type": e.category, "score": e.score, "at": iso(e.at), "id": e.id}), retain=False)
 
     def _on_mic(self, e: MicHealth) -> None:
         self._mic = e

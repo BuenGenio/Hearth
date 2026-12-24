@@ -26,12 +26,15 @@ from homeassistant.util import dt as dt_util
 from .api import HearthApiError, HearthAuthError, HearthClient, HearthConnectionError
 from .const import (
     ATTR_END,
+    ATTR_EVENT_ID,
     ATTR_HOURS,
     ATTR_KIND,
     ATTR_LIMIT,
     ATTR_QUERY,
     ATTR_START,
     DOMAIN,
+    EVENT_ID_PATTERN,
+    SERVICE_DELETE_CLIP,
     SERVICE_GET_TRANSCRIPT,
     SERVICE_LATEST_SUMMARY,
     SERVICE_SEARCH,
@@ -73,6 +76,14 @@ SUMMARISE_SCHEMA = probatio.Schema(
             probatio.Coerce(float), probatio.Range(min=0, min_included=False, max=72)
         ),
         probatio.Optional(ATTR_KIND, default="manual"): _KIND,
+    }
+)
+DELETE_CLIP_SCHEMA = probatio.Schema(
+    {
+        **_ENTRY,
+        probatio.Required(ATTR_EVENT_ID): probatio.All(
+            cv.string, probatio.Match(f"^(?:{EVENT_ID_PATTERN})$")
+        ),
     }
 )
 LATEST_SUMMARY_SCHEMA = probatio.Schema(
@@ -158,6 +169,11 @@ async def _async_latest_summary(call: ServiceCall) -> ServiceResponse:
     return {"summary": summary}
 
 
+async def _async_delete_clip(call: ServiceCall) -> None:
+    """Delete one Guard clip on the hub; the event itself stays."""
+    await _async_hub_call(call, lambda hub: hub.delete_clip(call.data[ATTR_EVENT_ID]))
+
+
 @callback
 def async_setup_services(hass: HomeAssistant) -> None:
     """Register the Hearth service actions."""
@@ -188,4 +204,10 @@ def async_setup_services(hass: HomeAssistant) -> None:
         _async_latest_summary,
         schema=LATEST_SUMMARY_SCHEMA,
         supports_response=SupportsResponse.ONLY,
+    )
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_DELETE_CLIP,
+        _async_delete_clip,
+        schema=DELETE_CLIP_SCHEMA,
     )

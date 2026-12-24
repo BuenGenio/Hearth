@@ -27,6 +27,7 @@ async def test_diagnostics(
     aioclient_mock: AiohttpClientMocker,
 ) -> None:
     """Downloaded through Home Assistant's diagnostics endpoint."""
+    aioclient_mock.get(STATUS_URL, json=STATUS)
     assert await async_setup_component(hass, "diagnostics", {})
     await hass.async_block_till_done()
 

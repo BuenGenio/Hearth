@@ -1,7 +1,8 @@
 """Events passed over the in-process bus. Plain data, no I/O imports."""
 from __future__ import annotations
 
-from dataclasses import dataclass
+import uuid
+from dataclasses import dataclass, field
 from datetime import datetime
 
 import numpy as np
@@ -12,6 +13,8 @@ class SoundEvent:
     category: str
     score: float
     at: datetime
+    id: str = field(default_factory=lambda: uuid.uuid4().hex)
+    index: int | None = None        # ring sample index where the detecting window ended
 
 
 @dataclass(frozen=True)

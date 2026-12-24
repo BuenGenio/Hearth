@@ -14,7 +14,8 @@ import os
 from datetime import datetime, timedelta, timezone
 from typing import Callable
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Query
+from fastapi import Depends, FastAPI, Header, HTTPException, Path, Query
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 from . import __version__
@@ -22,6 +23,7 @@ from .events import Segment
 from .store import Store
 
 MAX_BATCH = 500
+EVENT_ID = r"^[0-9a-f]{32}$|^[0-9]{1,12}$"
 AUDIO_TYPES = {"opus": ".opus", "ogg": ".ogg", "wav": ".wav", "m4a": ".m4a", "flac": ".flac"}
 
 
@@ -161,15 +163,46 @@ def create_app(store: Store, tokens: dict[str, str], state=None, status: Callabl
         return {"summary": None if event is None else {"text": event.text, "model": event.model,
                                                        "segments": event.segment_count}}
 
-    @app.get("/api/v1/sounds", summary="Recent guard events")
-    def sounds(limit: int = Query(100, ge=1, le=1000), _: str = Depends(device)) -> dict:
-        return {"events": store.sound_events(limit)}
+    @app.get("/api/v1/sounds", summary="Guard events, newest first",
+             description="Optionally only those at or after `start` and before `end`. `has_clip` says "
+                         "whether `/api/v1/sounds/{id}/clip` has the audio around the event.")
+    def sounds(limit: int = Query(100, ge=1, le=1000), start: datetime | None = None, end: datetime | None = None,
+               _: str = Depends(device)) -> dict:
+        rows = store.sound_events(limit, _utc(start) if start else None, _utc(end) if end else None)
+        return {"events": [_public_sound(r) for r in rows]}
+
+    def clip_of(event_id: str) -> tuple[dict, str]:
+        row = store.sound_event(event_id)
+        path = row and row.get("clip_path")
+        if not path or not os.path.isfile(path):
+            raise HTTPException(404, "no clip for this event")
+        return row, path
+
+    @app.get("/api/v1/sounds/{event_id}/clip", summary="The audio around a guard event (Ogg Opus)",
+             response_class=FileResponse, responses={200: {"content": {"audio/ogg": {}}}})
+    def get_clip(event_id: str = Path(pattern=EVENT_ID), _: str = Depends(device)) -> FileResponse:
+        row, path = clip_of(event_id)
+        name = f"hearth-{row['at'][:19].replace(':', '')}-{row['category']}.ogg"
+        return FileResponse(path, media_type="audio/ogg", filename=name)
+
+    @app.delete("/api/v1/sounds/{event_id}/clip", summary="Delete a guard event's clip; the event stays")
+    def delete_clip(event_id: str = Path(pattern=EVENT_ID), who: str = Depends(device)) -> dict:
+        _, path = clip_of(event_id)
+        os.unlink(path)
+        store.set_clip_path(event_id, None)
+        return {"deleted": True}
 
     return app
 
 
 def _utc(t: datetime) -> datetime:
     return (t if t.tzinfo else t.replace(tzinfo=timezone.utc)).astimezone(timezone.utc)
+
+
+def _public_sound(row: dict) -> dict:
+    row = dict(row)
+    row["has_clip"] = bool(row.pop("clip_path", None))      # never expose host paths
+    return row
 
 
 def _public(row: dict) -> dict:

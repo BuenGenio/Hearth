@@ -14,6 +14,11 @@ restore_recording = true              # false: always start with recording OFF
 transcript_retention_days = 0         # 0 = keep
 audio_retention_days = 0
 
+[guard]
+clips = true                          # keep the audio around each Guard event (Ogg Opus)
+clip_before = 10.0                    # seconds; before + after must fit in audio.ring_seconds - 2
+clip_after = 10.0
+
 # Wake phrases are plain text. English only with the bundled model.
 [[wake.phrases]]
 text = "hearth start recording"

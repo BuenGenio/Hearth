@@ -120,6 +120,27 @@ class FakeStt:
         return self.text, "en"
 
 
+class FakeOgg:
+    """Stands in for opusenc: 'OggS' followed by the raw float32 samples, so a
+    test can read back exactly which audio went into a file."""
+
+    def __init__(self, fail=False) -> None:
+        self.fail, self.calls = fail, 0
+
+    def __call__(self, samples):
+        from hearth.ogg import OggError
+
+        self.calls += 1
+        if self.fail:
+            raise OggError("fake: broken encoder")
+        return b"OggS" + np.asarray(samples, dtype=np.float32).tobytes()
+
+    @staticmethod
+    def decode(data: bytes) -> np.ndarray:
+        assert data[:4] == b"OggS"
+        return np.frombuffer(data[4:], dtype=np.float32)
+
+
 class FakeMqtt:
     def __init__(self) -> None:
         self.published: list[tuple[str, str, bool]] = []

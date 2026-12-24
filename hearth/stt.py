@@ -9,7 +9,6 @@ import io
 import logging
 import os
 import re
-import shutil
 import subprocess
 import threading
 import wave
@@ -113,28 +112,30 @@ class SttQueue:
 
 
 class AudioStore:
-    """Writes a segment's audio to disk. Only ever called after its transcript
-    has been committed, and only when raw-audio storage is switched on."""
+    """Writes a segment's audio to disk as Ogg Opus. Only ever called after its
+    transcript has been committed, and only when raw-audio storage is switched on.
+    Without a working encoder the audio is not kept: never as WAV."""
 
-    def __init__(self, directory: str) -> None:
+    def __init__(self, directory: str, encode=None) -> None:
+        from .ogg import opus_encoder
+
         self.directory = directory
-        self._opusenc = shutil.which("opusenc")
+        self.encode = encode or opus_encoder(24)
+        if self.encode is None:
+            log.error("opusenc not found: raw audio will not be stored")
 
-    def write(self, seg: Segment) -> str:
-        day = seg.started_at.strftime("%Y/%m/%d")
-        folder = os.path.join(self.directory, day)
-        os.makedirs(folder, exist_ok=True)
-        wav = wav_bytes(seg.samples)
-        if self._opusenc:
-            path = os.path.join(folder, seg.id + ".opus")
-            p = subprocess.run([self._opusenc, "--quiet", "--bitrate", "24", "-", path], input=wav,
-                               capture_output=True)
-            if p.returncode == 0:
-                return path
-            log.warning("opusenc failed (%s); storing WAV", p.stderr.decode(errors="replace")[:120])
-        path = os.path.join(folder, seg.id + ".wav")
-        with open(path, "wb") as f:
-            f.write(wav)
+    def write(self, seg: Segment) -> str | None:
+        if self.encode is None:
+            return None
+        from .ogg import OggError, write_atomic
+
+        try:
+            data = self.encode(seg.samples)
+        except (OggError, OSError, subprocess.SubprocessError) as e:
+            log.error("audio for %s not stored: %s", seg.id, e)
+            return None
+        path = os.path.join(self.directory, seg.started_at.strftime("%Y/%m/%d"), seg.id + ".ogg")
+        write_atomic(path, data)
         return path
 
 
@@ -207,7 +208,8 @@ class SttWorker(threading.Thread):
             if self.commit(seg) and self.audio_store is not None:
                 try:
                     seg.audio_path = self.audio_store.write(seg)
-                    self.audio_stored(seg)
+                    if seg.audio_path:
+                        self.audio_stored(seg)
                 except OSError:
                     log.exception("could not store audio for %s", seg.id)
             seg.samples = None                      # the audio leaves RAM here

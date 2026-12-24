@@ -14,6 +14,8 @@ from custom_components.hearth.const import DOMAIN
 HUB = "http://hearth.test:8377"
 TOKEN = "s3cret-token"
 STATUS_URL = f"{HUB}/api/v1/status"
+SEGMENTS_URL = f"{HUB}/api/v1/segments"
+SOUNDS_URL = f"{HUB}/api/v1/sounds"
 STATUS = {
     "version": "0.1.0",
     "segments": 42,
@@ -64,7 +66,9 @@ async def loaded_entry(
 ) -> AsyncGenerator[MockConfigEntry]:
     """A Hearth config entry that is set up against a mocked hub."""
     aioclient_mock.get(STATUS_URL, json=STATUS)
+    aioclient_mock.get(SEGMENTS_URL, json={"segments": []})
+    aioclient_mock.get(SOUNDS_URL, json={"events": []})
     assert await hass.config_entries.async_setup(config_entry.entry_id)
     await hass.async_block_till_done()
-    aioclient_mock.mock_calls.clear()
+    aioclient_mock.clear_requests()  # each test mocks the hub calls it expects
     yield config_entry

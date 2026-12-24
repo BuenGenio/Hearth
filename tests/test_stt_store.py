@@ -10,7 +10,7 @@ from hearth.config import SttBackend
 from hearth.events import Segment, SttStatus, TranscriptCommitted
 from hearth.store import Store, retention_sweep
 from hearth.stt import AudioStore, OpenAICompatStt, SttError, SttQueue, SttWorker
-from conftest import FakeStt, tone
+from conftest import FakeOgg, FakeStt, tone
 
 T0 = datetime(2026, 11, 21, 12, 0, tzinfo=timezone.utc)
 
@@ -89,17 +89,17 @@ def test_audio_is_written_only_after_commit_and_only_when_enabled(tmp_path):
         order.append(("commit", os.listdir(tmp_path)))
         return store.add_segment(s)
 
-    audio = AudioStore(str(tmp_path))
-    audio._opusenc = None                                 # force the WAV path so the test needs no opus-tools
+    audio = AudioStore(str(tmp_path), FakeOgg())
     bus = EventBus()
     w = SttWorker(SttQueue(60), [FakeStt()], commit, bus, audio_store=audio)
     w.audio_stored = lambda s: store.set_audio_path(s.id, s.audio_path)
     w.process(seg())
     assert order == [("commit", [])]                      # nothing on disk when the transcript was committed
     row = store.segments_between(T0, T0 + timedelta(hours=1))[0]
-    assert row["audio_path"] and os.path.exists(row["audio_path"])
+    assert row["audio_path"].endswith(".ogg") and os.path.exists(row["audio_path"])
     # all backends failing: no transcript, so no audio either
-    failing = SttWorker(SttQueue(60), [FakeStt(fail=True)], commit, bus, audio_store=AudioStore(str(tmp_path / "x")))
+    failing = SttWorker(SttQueue(60), [FakeStt(fail=True)], commit, bus,
+                        audio_store=AudioStore(str(tmp_path / "x"), FakeOgg()))
     failing.process(seg(1))
     assert not os.path.exists(tmp_path / "x")
     # storage off: no AudioStore at all, nothing written
@@ -165,3 +165,14 @@ def test_wake_phrase_ending_a_transcript_acts_as_a_command_and_is_not_stored():
     w.backends[0].text = "I told it hearth stop recording and it did"     # mid-sentence is talk, not a command
     w.process(seg(2))
     assert len(heard) == 2 and store.count_segments() == 2
+
+
+def test_audio_is_never_kept_as_wav_when_encoding_fails(tmp_path):
+    store = Store(":memory:")
+    w = SttWorker(SttQueue(60), [FakeStt()], store.add_segment, EventBus(),
+                  audio_store=AudioStore(str(tmp_path / "audio"), FakeOgg(fail=True)))
+    w.audio_stored = lambda s: store.set_audio_path(s.id, s.audio_path)
+    assert w.process(seg()) is True                       # the transcript is still kept
+    assert store.count_segments() == 1
+    assert store.segments_between(T0, T0 + timedelta(hours=1))[0]["audio_path"] is None
+    assert not os.path.exists(tmp_path / "audio")

@@ -25,6 +25,7 @@ SCHEMAS = {
     "get_transcript": hearth_services.GET_TRANSCRIPT_SCHEMA,
     "summarise": hearth_services.SUMMARISE_SCHEMA,
     "latest_summary": hearth_services.LATEST_SUMMARY_SCHEMA,
+    "delete_clip": hearth_services.DELETE_CLIP_SCHEMA,
 }
 
 
@@ -108,7 +109,8 @@ async def test_service_is_fully_described(hass: HomeAssistant, name: str) -> Non
     # As Home Assistant itself loads them (this validates services.yaml too).
     described = (await service.async_get_all_descriptions(hass))[DOMAIN][name]
     assert set(described["fields"]) == fields
-    assert "response" in described
+    # Every action returns data except delete_clip, which only acts.
+    assert ("response" in described) is (name != "delete_clip")
 
     strings = await async_get_translations(hass, "en", "services", [DOMAIN])
     prefix = f"component.{DOMAIN}.services.{name}"

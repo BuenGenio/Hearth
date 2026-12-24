@@ -1,4 +1,5 @@
 """The whole hub wired together with fake models: the privacy rules, end to end."""
+import json
 import os
 
 import numpy as np
@@ -7,7 +8,8 @@ import pytest
 from hearth import config as config_mod
 from hearth.app import App
 from hearth.config import Config
-from conftest import FakeLlm, FakeMqtt, FakeSpotter, FakeStt, FakeVad, FakeYamnet, ScriptSource, silence, tone, wait_for
+from conftest import (FakeLlm, FakeMqtt, FakeOgg, FakeSpotter, FakeStt, FakeVad, FakeYamnet, ScriptSource, silence,
+                      tone, wait_for)
 
 
 def build(tmp_path, audio, pace=0.002, **overrides):
@@ -20,7 +22,7 @@ def build(tmp_path, audio, pace=0.002, **overrides):
         setattr(getattr(cfg, section), name, value)
     stt, mqtt = FakeStt(text="we said this while recording"), FakeMqtt()
     app = App(cfg, source_factory=lambda: ScriptSource(audio, pace=pace), yamnet=FakeYamnet(), spotter=FakeSpotter(),
-              make_vad=FakeVad, stt_backends=[stt], mqtt_client=mqtt, llms=[FakeLlm()])
+              make_vad=FakeVad, stt_backends=[stt], mqtt_client=mqtt, llms=[FakeLlm()], encoder=FakeOgg())
     return app, stt, mqtt
 
 
@@ -28,19 +30,45 @@ def files(tmp_path):
     return sorted(os.path.relpath(os.path.join(d, f), tmp_path) for d, _, fs in os.walk(tmp_path) for f in fs)
 
 
-def test_recording_off_nothing_is_transcribed_or_written_but_guard_still_works(tmp_path):
+def test_recording_off_nothing_is_transcribed_and_only_a_guard_clip_is_written(tmp_path):
     audio = np.concatenate([tone(1.5, 0.5), silence(1.0), tone(2.0, 1.0), silence(1.0)])   # speech, then glass
-    app, stt, mqtt = build(tmp_path, audio)
+    app, stt, mqtt = build(tmp_path, audio, guard__clip_before=1.0, guard__clip_after=1.0)
     app.start()
     try:
         assert wait_for(lambda: mqtt.last("hearth/sound/event") is not None)      # guard heard the glass
         assert wait_for(lambda: app.ring.total >= len(audio))
+        assert wait_for(lambda: any(f.startswith("clips/") for f in files(tmp_path)))
     finally:
         app.stop()
     assert stt.calls == []                                                        # no audio left the box
     assert mqtt.last("hearth/live/state") == "OFF"
-    assert all(f.startswith("hearth.sqlite") for f in files(tmp_path))            # no audio, not even state yet
-    assert '"glass_break"' in mqtt.last("hearth/sound/event")
+    event = json.loads(mqtt.last("hearth/sound/event"))
+    assert event["event_type"] == "glass_break"
+    # The only audio on disk is the clip of that event, in Ogg, named by its id.
+    on_disk = [f for f in files(tmp_path) if not f.startswith("hearth.sqlite")]
+    assert len(on_disk) == 1 and on_disk[0].startswith("clips/") and on_disk[0].endswith(f"/{event['id']}.ogg")
+    clip = FakeOgg.decode((tmp_path / on_disk[0]).read_bytes())
+    assert len(clip) <= 2 * 16000 and np.isclose(clip, 1.0).any()                # the burst, not the speech
+    assert not np.isclose(clip, 0.5).any()
+    assert app_sound(tmp_path, event["id"])["clip_path"]
+
+
+def app_sound(tmp_path, event_id):
+    from hearth.store import Store
+
+    return Store(str(tmp_path / "hearth.sqlite")).sound_event(event_id)
+
+
+def test_guard_clips_off_means_guard_writes_no_audio(tmp_path):
+    audio = np.concatenate([silence(0.5), tone(2.0, 1.0), silence(1.0)])
+    app, _, mqtt = build(tmp_path, audio, guard__clips=False)
+    app.start()
+    try:
+        assert wait_for(lambda: mqtt.last("hearth/sound/event") is not None)
+        assert wait_for(lambda: app.ring.total >= len(audio))
+    finally:
+        app.stop()
+    assert all(f.startswith("hearth.sqlite") for f in files(tmp_path))
 
 
 def test_wake_phrase_starts_recording_and_only_later_speech_is_transcribed(tmp_path):
@@ -65,7 +93,7 @@ def test_wake_phrase_starts_recording_and_only_later_speech_is_transcribed(tmp_p
     # the indicator went ON before anything was handed to transcription, and is OFF again now
     assert "ON" in [p for t, p, _ in mqtt.published if t == "hearth/live/state"]
     assert mqtt.last("hearth/live/state") == "OFF"
-    assert not any(f.endswith((".wav", ".opus")) for f in files(tmp_path))   # raw audio is off by default
+    assert not any(f.endswith((".wav", ".ogg")) for f in files(tmp_path))    # raw audio is off by default
 
 
 def test_guard_switch_off_silences_events_without_touching_recording(tmp_path):
@@ -92,6 +120,7 @@ def test_recording_restored_after_restart_and_raw_audio_kept_when_enabled(tmp_pa
         assert wait_for(lambda: any(f.startswith("audio/") for f in files(tmp_path)))
     finally:
         app.stop()
+    assert all(f.endswith(".ogg") for f in files(tmp_path) if f.startswith("audio/"))
 
 
 def test_config_file_overrides_single_settings_and_rejects_typos(tmp_path):

@@ -32,7 +32,9 @@ CREATE TABLE IF NOT EXISTS sound_events (
     id INTEGER PRIMARY KEY,
     at TEXT NOT NULL,
     category TEXT NOT NULL,
-    score REAL NOT NULL
+    score REAL NOT NULL,
+    event_id TEXT,
+    clip_path TEXT
 );
 CREATE TABLE IF NOT EXISTS summaries (
     id INTEGER PRIMARY KEY,
@@ -68,6 +70,13 @@ class Store:
             self._db.execute("PRAGMA journal_mode=WAL")
             self._db.execute("PRAGMA synchronous=NORMAL")
             self._db.executescript(SCHEMA)
+            # Databases from 0.1.0 have sound_events without these two columns.
+            have = {r[1] for r in self._db.execute("PRAGMA table_info(sound_events)")}
+            for column in ("event_id", "clip_path"):
+                if column not in have:
+                    self._db.execute(f"ALTER TABLE sound_events ADD COLUMN {column} TEXT")
+            self._db.execute("CREATE UNIQUE INDEX IF NOT EXISTS sound_events_event_id ON sound_events(event_id)")
+            self._db.execute("CREATE INDEX IF NOT EXISTS sound_events_at ON sound_events(at)")
             self._db.commit()
 
     def close(self) -> None:
@@ -113,15 +122,37 @@ class Store:
             return self._db.execute("SELECT count(*) FROM segments").fetchone()[0]
 
     # -- sound events ---------------------------------------------------------
-    def add_sound_event(self, at: datetime, category: str, score: float) -> None:
+    def add_sound_event(self, at: datetime, category: str, score: float, event_id: str | None = None) -> None:
         with self._lock:
-            self._db.execute("INSERT INTO sound_events(at, category, score) VALUES (?,?,?)", (iso(at), category, score))
+            self._db.execute("INSERT INTO sound_events(at, category, score, event_id) VALUES (?,?,?,?)",
+                             (iso(at), category, score, event_id))
             self._db.commit()
 
-    def sound_events(self, limit: int = 100) -> list[dict]:
+    # Events stored before 0.2.0 have no event_id; their row number stands in.
+    _SOUND = "SELECT COALESCE(event_id, CAST(id AS TEXT)) AS id, at, category, score, clip_path FROM sound_events"
+
+    def sound_events(self, limit: int = 100, start: datetime | None = None, end: datetime | None = None) -> list[dict]:
+        """Newest first, optionally only those at or after `start` and before `end`."""
+        where, args = [], []
+        if start is not None:
+            where.append("at >= ?"); args.append(iso(start))
+        if end is not None:
+            where.append("at < ?"); args.append(iso(end))
+        q = self._SOUND + (" WHERE " + " AND ".join(where) if where else "") + " ORDER BY at DESC LIMIT ?"
         with self._lock:
-            rows = self._db.execute("SELECT * FROM sound_events ORDER BY at DESC LIMIT ?", (limit,)).fetchall()
+            rows = self._db.execute(q, (*args, limit)).fetchall()
         return [dict(r) for r in rows]
+
+    def sound_event(self, event_id: str) -> dict | None:
+        with self._lock:
+            row = self._db.execute(self._SOUND + " WHERE COALESCE(event_id, CAST(id AS TEXT)) = ?",
+                                   (event_id,)).fetchone()
+        return dict(row) if row else None
+
+    def set_clip_path(self, event_id: str, path: str | None) -> None:
+        with self._lock:
+            self._db.execute("UPDATE sound_events SET clip_path=? WHERE event_id=?", (path, event_id))
+            self._db.commit()
 
     # -- summaries --------------------------------------------------------------
     def add_summary(self, kind: str, start: datetime, end: datetime, text: str, model: str, count: int) -> None:

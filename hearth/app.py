@@ -14,10 +14,12 @@ import numpy as np
 from . import __version__, config as config_mod
 from .bus import EventBus
 from .capture import AlsaSource, Capture, FileSource, RingBuffer
+from .clips import ClipRecorder
 from .config import Config, secret
 from .events import MicHealth, Segment, SoundEvent, SttStatus, WakeEvent
 from .features import Agc
 from .guard import GuardLogic, GuardWorker
+from .ogg import opus_encoder
 from .segmenter import Segmenter
 from .state import State
 from .store import Store, retention_sweep
@@ -31,7 +33,7 @@ class App:
     """The running hub. Model runners and backends can be injected for tests."""
 
     def __init__(self, cfg: Config, *, source_factory=None, yamnet=None, spotter=None, make_vad=None,
-                 stt_backends=None, mqtt_client=None, llms=None) -> None:
+                 stt_backends=None, mqtt_client=None, llms=None, encoder=None) -> None:
         self.cfg = cfg
         self.bus = EventBus()
         self.threads: list = []
@@ -43,7 +45,7 @@ class App:
         self.ring = RingBuffer(cfg.audio.ring_seconds)
         self.stt_status = SttStatus(None, 0, 0)
         self.bus.subscribe(SttStatus, lambda e: setattr(self, "stt_status", e))
-        self.bus.subscribe(SoundEvent, lambda e: self.store.add_sound_event(e.at, e.category, e.score))
+        self.bus.subscribe(SoundEvent, lambda e: self.store.add_sound_event(e.at, e.category, e.score, e.id))
         self.bus.subscribe(WakeEvent, lambda e: self.state.apply_action(e.action, by=f"wake phrase {e.phrase!r}"))
 
         # MQTT first, so it sees every later event.
@@ -72,6 +74,16 @@ class App:
                 logic = GuardLogic(cfg.guard.categories, yamnet.labels)
                 self.threads.append(GuardWorker(self.ring.cursor(), yamnet, logic, self.bus,
                                                 enabled=lambda: self.state.guard, hop_seconds=cfg.guard.hop_seconds))
+                if cfg.guard.clips:
+                    clip_encoder = encoder or opus_encoder()
+                    if clip_encoder is None:
+                        log.error("opusenc not found: Guard events will have no clips")
+                    else:
+                        # Subscribed after the store, so the event's row exists before its clip.
+                        clips = ClipRecorder(self.ring, cfg.clips_dir, clip_encoder, self.store.set_clip_path,
+                                             cfg.guard.clip_before, cfg.guard.clip_after)
+                        self.bus.subscribe(SoundEvent, clips.on_event)
+                        self.threads.append(clips)
 
             # Wake phrases
             if cfg.wake.enabled and cfg.wake.phrases:
@@ -97,7 +109,7 @@ class App:
                                           emit=self.stt_queue.put, preroll=cfg.vad.preroll))
             if stt_backends is None:
                 stt_backends = [OpenAICompatStt(n, cfg.stt.backends[n]) for n in cfg.stt.order]
-            audio_store = AudioStore(cfg.audio_dir) if cfg.storage.store_audio else None
+            audio_store = AudioStore(cfg.audio_dir, encoder) if cfg.storage.store_audio else None
             # A wake phrase said while recording is a command, not something to keep.
             drop = cfg.stt.drop_phrases + ([p.text for p in cfg.wake.phrases] if cfg.wake.enabled else [])
             worker = SttWorker(self.stt_queue, stt_backends, self.store.add_segment, self.bus, audio_store,

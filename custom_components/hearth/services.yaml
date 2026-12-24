@@ -71,3 +71,15 @@ latest_summary:
       selector:
         config_entry:
           integration: hearth
+
+delete_clip:
+  fields:
+    event_id:
+      required: true
+      example: "3b9c0e5a1f2d4c6e8a0b1c2d3e4f5a6b"
+      selector:
+        text:
+    config_entry_id:
+      selector:
+        config_entry:
+          integration: hearth

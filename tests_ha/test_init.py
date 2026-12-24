@@ -14,7 +14,7 @@ from custom_components.hearth.const import DOMAIN
 
 from .conftest import HUB, STATUS_URL
 
-SERVICES = {"search", "get_transcript", "summarise", "latest_summary"}
+SERVICES = {"search", "get_transcript", "summarise", "latest_summary", "delete_clip"}
 
 
 async def test_services_exist_without_entry(hass: HomeAssistant) -> None:
@@ -26,13 +26,14 @@ async def test_services_exist_without_entry(hass: HomeAssistant) -> None:
 async def test_setup_and_unload(
     hass: HomeAssistant, loaded_entry: MockConfigEntry
 ) -> None:
-    """A set-up entry carries the client and creates no entities."""
+    """A set-up entry carries the client and adds the two calendars."""
     assert loaded_entry.state is ConfigEntryState.LOADED
     assert isinstance(loaded_entry.runtime_data, HearthClient)
     assert loaded_entry.runtime_data.url == HUB
-    assert not er.async_entries_for_config_entry(
-        er.async_get(hass), loaded_entry.entry_id
-    )
+    assert sorted(
+        e.entity_id
+        for e in er.async_entries_for_config_entry(er.async_get(hass), loaded_entry.entry_id)
+    ) == ["calendar.hearth_sounds", "calendar.hearth_transcripts"]
 
     assert await hass.config_entries.async_unload(loaded_entry.entry_id)
     await hass.async_block_till_done()

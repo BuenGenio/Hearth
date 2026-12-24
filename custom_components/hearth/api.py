@@ -10,7 +10,7 @@ from typing import Any
 
 import aiohttp
 
-from .const import REQUEST_TIMEOUT, SUMMARY_TIMEOUT
+from .const import REQUEST_TIMEOUT, SOUNDS_PAGE, SUMMARY_TIMEOUT
 
 _MAX_DETAIL = 300
 
@@ -77,7 +77,7 @@ class HearthClient:
         """The hub base URL."""
         return self._url
 
-    async def _request(
+    async def _send(
         self,
         method: str,
         path: str,
@@ -85,7 +85,8 @@ class HearthClient:
         params: dict[str, Any] | None = None,
         body: dict[str, Any] | None = None,
         timeout: float = REQUEST_TIMEOUT,
-    ) -> dict[str, Any]:
+    ) -> tuple[int, bytes]:
+        """Make one call; return status and body, raising for errors."""
         try:
             response = await self._session.request(
                 method,
@@ -95,22 +96,36 @@ class HearthClient:
                 json=body,
                 timeout=aiohttp.ClientTimeout(total=timeout),
             )
-            text = await response.text()
+            raw = await response.read()
         except TimeoutError as err:
             raise HearthConnectionError(f"no answer within {timeout:g} s") from err
         except aiohttp.ClientError as err:
             raise HearthConnectionError(str(err) or type(err).__name__) from err
 
         if response.status in (401, 403):
-            raise HearthAuthError(_detail(text))
+            raise HearthAuthError(_detail(raw.decode(errors="replace")))
         if response.status >= 400:
-            raise HearthApiError(response.status, _detail(text))
+            raise HearthApiError(response.status, _detail(raw.decode(errors="replace")))
+        return response.status, raw
+
+    async def _request(
+        self,
+        method: str,
+        path: str,
+        *,
+        params: dict[str, Any] | None = None,
+        body: dict[str, Any] | None = None,
+        timeout: float = REQUEST_TIMEOUT,
+    ) -> dict[str, Any]:
+        status, raw = await self._send(
+            method, path, params=params, body=body, timeout=timeout
+        )
         try:
-            data = json.loads(text)
+            data = json.loads(raw)
         except ValueError as err:
-            raise HearthApiError(response.status, "the answer is not JSON") from err
+            raise HearthApiError(status, "the answer is not JSON") from err
         if not isinstance(data, dict):
-            raise HearthApiError(response.status, "the answer is not a JSON object")
+            raise HearthApiError(status, "the answer is not a JSON object")
         return data
 
     async def status(self) -> dict[str, Any]:
@@ -154,3 +169,23 @@ class HearthClient:
             "GET", "/api/v1/summaries/latest", params={"kind": kind} if kind else None
         )
         return data.get("summary")
+
+    async def sounds(
+        self, start: datetime, end: datetime, limit: int = SOUNDS_PAGE
+    ) -> list[dict[str, Any]]:
+        """GET /api/v1/sounds: Guard events in [start, end), newest first."""
+        data = await self._request(
+            "GET",
+            "/api/v1/sounds",
+            params={"start": _iso_utc(start), "end": _iso_utc(end), "limit": limit},
+        )
+        return data.get("events") or []
+
+    async def clip(self, event_id: str) -> bytes:
+        """GET /api/v1/sounds/{id}/clip: a Guard event's clip, Ogg Opus."""
+        _, raw = await self._send("GET", f"/api/v1/sounds/{event_id}/clip")
+        return raw
+
+    async def delete_clip(self, event_id: str) -> None:
+        """DELETE /api/v1/sounds/{id}/clip: delete a clip; the event stays."""
+        await self._request("DELETE", f"/api/v1/sounds/{event_id}/clip")

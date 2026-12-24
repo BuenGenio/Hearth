@@ -1,5 +1,18 @@
 {
+  "entity": {
+    "calendar": {
+      "sounds": {
+        "default": "mdi:alarm-light-outline"
+      },
+      "transcripts": {
+        "default": "mdi:script-text-outline"
+      }
+    }
+  },
   "services": {
+    "delete_clip": {
+      "service": "mdi:delete-outline"
+    },
     "get_transcript": {
       "service": "mdi:script-text-outline"
     },

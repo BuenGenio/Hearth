@@ -30,7 +30,17 @@
           "api_token": "A token from the hub's token list, without the device name in front.",
           "url": "Base address of the hub's HTTP API, including the port."
         },
-        "description": "Connect to a Hearth hub to search transcripts and request summaries from automations. The hub's switches and sensors keep coming through MQTT; this adds no entities."
+        "description": "Connect to a Hearth hub to browse transcripts and Guard clips, and to search transcripts and request summaries from automations. The hub's switches and sensors keep coming through MQTT."
+      }
+    }
+  },
+  "entity": {
+    "calendar": {
+      "sounds": {
+        "name": "Sounds"
+      },
+      "transcripts": {
+        "name": "Transcripts"
       }
     }
   },
@@ -52,6 +62,20 @@
     }
   },
   "services": {
+    "delete_clip": {
+      "description": "Deletes the audio clip of one Guard event on the hub. The event itself is kept.",
+      "fields": {
+        "config_entry_id": {
+          "description": "The hub to ask. Only needed when more than one Hearth hub is set up.",
+          "name": "Hearth hub"
+        },
+        "event_id": {
+          "description": "The Guard event's id: the id attribute of the Sound event, or the id in the Sounds calendar entry.",
+          "name": "Event id"
+        }
+      },
+      "name": "Delete clip"
+    },
     "get_transcript": {
       "description": "Returns what was transcribed in a time range, oldest first.",
       "fields": {
